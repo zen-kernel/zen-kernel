@@ -328,8 +328,7 @@ EXPORT_SYMBOL(__trace_set_current_state);
 /*
  * __task_rq_lock - lock the rq @p resides on.
  */
-struct rq *__task_rq_lock(struct task_struct *p, struct rq_flags *rf)
-	__acquires(rq->lock)
+struct rq *___task_rq_lock(struct task_struct *p, struct rq_flags *rf)
 {
 	struct rq *rq;
 
@@ -337,10 +336,12 @@ struct rq *__task_rq_lock(struct task_struct *p, struct rq_flags *rf)
 
 	for (;;) {
 		rq = task_rq(p);
-		raw_spin_lock(&rq->lock);
-		if (likely(rq == task_rq(p) && !task_on_rq_migrating(p)))
+		raw_spin_rq_lock(rq);
+		if (likely(rq == task_rq(p) && !task_on_rq_migrating(p))) {
+			rq_pin_lock(rq, rf);
 			return rq;
-		raw_spin_unlock(&rq->lock);
+		}
+		raw_spin_rq_unlock(rq);
 
 		while (unlikely(task_on_rq_migrating(p)))
 			cpu_relax();
@@ -350,16 +351,14 @@ struct rq *__task_rq_lock(struct task_struct *p, struct rq_flags *rf)
 /*
  * task_rq_lock - lock p->pi_lock and lock the rq @p resides on.
  */
-struct rq *task_rq_lock(struct task_struct *p, struct rq_flags *rf)
-	__acquires(p->pi_lock)
-	__acquires(rq->lock)
+struct rq *_task_rq_lock(struct task_struct *p, struct rq_flags *rf)
 {
 	struct rq *rq;
 
 	for (;;) {
 		raw_spin_lock_irqsave(&p->pi_lock, rf->flags);
 		rq = task_rq(p);
-		raw_spin_lock(&rq->lock);
+		raw_spin_rq_lock(rq);
 		/*
 		 *	move_queued_task()		task_rq_lock()
 		 *
@@ -378,9 +377,10 @@ struct rq *task_rq_lock(struct task_struct *p, struct rq_flags *rf)
 		 * will pair with the WMB to ensure we then also see migrating.
 		 */
 		if (likely(rq == task_rq(p) && !task_on_rq_migrating(p))) {
+			rq_pin_lock(rq, rf);
 			return rq;
 		}
-		raw_spin_unlock(&rq->lock);
+		raw_spin_rq_unlock(rq);
 		raw_spin_unlock_irqrestore(&p->pi_lock, rf->flags);
 
 		while (unlikely(task_on_rq_migrating(p)))
@@ -388,40 +388,18 @@ struct rq *task_rq_lock(struct task_struct *p, struct rq_flags *rf)
 	}
 }
 
-static inline void rq_lock_irqsave(struct rq *rq, struct rq_flags *rf)
-	__acquires(rq->lock)
-{
-	raw_spin_lock_irqsave(&rq->lock, rf->flags);
-}
-
-static inline void rq_unlock_irqrestore(struct rq *rq, struct rq_flags *rf)
-	__releases(rq->lock)
-{
-	raw_spin_unlock_irqrestore(&rq->lock, rf->flags);
-}
-
-DEFINE_LOCK_GUARD_1(rq_lock_irqsave, struct rq,
-		    rq_lock_irqsave(_T->lock, &_T->rf),
-		    rq_unlock_irqrestore(_T->lock, &_T->rf),
-		    struct rq_flags rf)
-
 void raw_spin_rq_lock_nested(struct rq *rq, int subclass)
 {
-	raw_spinlock_t *lock;
-
 	/* Matches synchronize_rcu() in __sched_core_enable() */
 	preempt_disable();
+	raw_spin_lock_nested(rq_lockp(rq), subclass);
+	/* preempt_count *MUST* be > 1 */
+	preempt_enable_no_resched();
+}
 
-	for (;;) {
-		lock = __rq_lockp(rq);
-		raw_spin_lock_nested(lock, subclass);
-		if (likely(lock == __rq_lockp(rq))) {
-			/* preempt_count *MUST* be > 1 */
-			preempt_enable_no_resched();
-			return;
-		}
-		raw_spin_unlock(lock);
-	}
+bool raw_spin_rq_trylock(struct rq *rq)
+{
+	return raw_spin_trylock(rq_lockp(rq));
 }
 
 /*
@@ -488,8 +466,11 @@ static void update_rq_clock_task(struct rq *rq, s64 delta)
 
 void update_rq_clock(struct rq *rq)
 {
-	s64 delta = sched_clock_cpu(cpu_of(rq)) - rq->clock;
+	s64 delta;
 
+	lockdep_assert_rq_held(rq);
+
+	delta = sched_clock_cpu(cpu_of(rq)) - rq->clock;
 	if (unlikely(delta <= 0))
 		return;
 	rq->clock += delta;
@@ -681,7 +662,7 @@ unsigned long get_wchan(struct task_struct *p)
 static inline void __dequeue_task(struct task_struct *p, struct rq *rq)
 {
 #ifdef ALT_SCHED_DEBUG
-	lockdep_assert_held(&rq->lock);
+	lockdep_assert_rq_held(rq);
 
 	/*printk(KERN_INFO "sched: dequeue(%d) %px %016llx\n", cpu_of(rq), p, p->deadline);*/
 	WARN_ONCE(task_rq(p) != rq, "sched: dequeue task reside on cpu%d from cpu%d\n",
@@ -700,7 +681,7 @@ static inline void dequeue_task(struct task_struct *p, struct rq *rq, int flags)
 static inline void __enqueue_task(struct task_struct *p, struct rq *rq)
 {
 #ifdef ALT_SCHED_DEBUG
-	lockdep_assert_held(&rq->lock);
+	lockdep_assert_rq_held(rq);
 
 	/*printk(KERN_INFO "sched: enqueue(%d) %px %d\n", cpu_of(rq), p, p->prio);*/
 	WARN_ONCE(task_rq(p) != rq, "sched: enqueue task reside on cpu%d to cpu%d\n",
@@ -723,7 +704,7 @@ void requeue_task(struct task_struct *p, struct rq *rq)
 
 	TASK_SCHED_PRIO_IDX(p, rq, idx, prio);
 #ifdef ALT_SCHED_DEBUG
-	lockdep_assert_held(&rq->lock);
+	lockdep_assert_rq_held(rq);
 	/*printk(KERN_INFO "sched: requeue(%d) %px %016llx\n", cpu_of(rq), p, p->deadline);*/
 	WARN_ONCE(task_rq(p) != rq, "sched: cpu[%d] requeue task reside on cpu%d\n",
 		  cpu_of(rq), task_cpu(p));
@@ -901,7 +882,7 @@ static inline void __resched_curr(struct rq *rq, int tif)
 	bool need_ipi;
 	int cpu;
 
-	lockdep_assert_held(&rq->lock);
+	lockdep_assert_rq_held(rq);
 
 	/*
 	 * Always immediately preempt the idle task; no point in delaying doing
@@ -979,10 +960,10 @@ void resched_cpu(int cpu)
 	struct rq *rq = cpu_rq(cpu);
 	unsigned long flags;
 
-	raw_spin_lock_irqsave(&rq->lock, flags);
+	raw_spin_rq_lock_irqsave(rq, flags);
 	if (cpu_online(cpu) || cpu == smp_processor_id())
 		resched_curr(cpu_rq(cpu));
-	raw_spin_unlock_irqrestore(&rq->lock, flags);
+	raw_spin_rq_unlock_irqrestore(rq, flags);
 }
 
 #ifdef CONFIG_NO_HZ_COMMON
@@ -1286,9 +1267,9 @@ static enum hrtimer_restart hrtick(struct hrtimer *timer)
 
 	WARN_ON_ONCE(cpu_of(rq) != smp_processor_id());
 
-	raw_spin_lock(&rq->lock);
+	raw_spin_rq_lock(rq);
 	resched_curr(rq);
-	raw_spin_unlock(&rq->lock);
+	raw_spin_rq_unlock(rq);
 
 	return HRTIMER_NORESTART;
 }
@@ -1330,9 +1311,9 @@ static void __hrtick_start(void *arg)
 {
 	struct rq *rq = arg;
 
-	raw_spin_lock(&rq->lock);
+	raw_spin_rq_lock(rq);
 	hrtick_cond_restart(rq);
-	raw_spin_unlock(&rq->lock);
+	raw_spin_rq_unlock(rq);
 }
 
 /*
@@ -1519,9 +1500,12 @@ void set_task_cpu(struct task_struct *p, unsigned int new_cpu)
 	 *
 	 * sched_move_task() holds both and thus holding either pins the cgroup,
 	 * see task_group().
+	 *
+	 * Furthermore, all task_rq users should acquire both locks, see
+	 * task_rq_lock().
 	 */
 	WARN_ON_ONCE(debug_locks && !(lockdep_is_held(&p->pi_lock) ||
-				      lockdep_is_held(&task_rq(p)->lock)));
+				      lockdep_is_held(__rq_lockp(task_rq(p)))));
 #endif
 	/*
 	 * Clearly, migrating tasks to offline CPUs is a fairly daft thing.
@@ -1619,18 +1603,20 @@ static inline bool is_cpu_allowed(struct task_struct *p, int cpu)
  *
  * Returns (locked) new rq. Old rq's lock is released.
  */
-struct rq *move_queued_task(struct rq *rq, struct task_struct *p, int new_cpu)
+struct rq *move_queued_task(struct rq *rq, struct rq_flags *rf,
+			    struct task_struct *p, int new_cpu)
+	__must_hold(__rq_lockp(rq))
 {
-	lockdep_assert_held(&rq->lock);
+	lockdep_assert_rq_held(rq);
 
 	WRITE_ONCE(p->on_rq, TASK_ON_RQ_MIGRATING);
 	dequeue_task(p, rq, 0);
 	set_task_cpu(p, new_cpu);
-	raw_spin_unlock(&rq->lock);
+	rq_unlock(rq, rf);
 
 	rq = cpu_rq(new_cpu);
 
-	raw_spin_lock(&rq->lock);
+	rq_lock(rq, rf);
 	WARN_ON_ONCE(task_cpu(p) != new_cpu);
 
 	sched_task_sanity_check(p, rq);
@@ -1658,13 +1644,13 @@ static int migration_cpu_stop(void *data)
 	struct migration_arg *arg = data;
 	struct task_struct *p = arg->task;
 	struct rq *rq = this_rq();
-	unsigned long flags;
+	struct rq_flags rf;
 
 	/*
 	 * The original target CPU might have gone down and we might
 	 * be on another CPU but it doesn't matter.
 	 */
-	local_irq_save(flags);
+	local_irq_save(rf.flags);
 	/*
 	 * We need to explicitly wake pending tasks before running
 	 * move_queued_task() such that we will not miss enforcing cpus_ptr
@@ -1672,8 +1658,14 @@ static int migration_cpu_stop(void *data)
 	 */
 	flush_smp_call_function_queue();
 
+	/*
+	 * We may change the underlying rq, but the locks held will
+	 * appropriately be "transferred" when switching.
+	 */
+	context_unsafe_alias(rq);
+
 	raw_spin_lock(&p->pi_lock);
-	raw_spin_lock(&rq->lock);
+	rq_lock(rq, &rf);
 	/*
 	 * If task_rq(p) != rq, it cannot be migrated here, because we're
 	 * holding rq->lock, if p->on_rq == 0 it cannot get enqueued because
@@ -1686,10 +1678,10 @@ static int migration_cpu_stop(void *data)
 			cpu = __select_fallback_rq(rq->cpu, p);
 
 		update_rq_clock(rq);
-		rq = move_queued_task(rq, p, cpu);
+		rq = move_queued_task(rq, &rf, p, cpu);
 	}
-	raw_spin_unlock(&rq->lock);
-	raw_spin_unlock_irqrestore(&p->pi_lock, flags);
+	rq_unlock(rq, &rf);
+	raw_spin_unlock_irqrestore(&p->pi_lock, rf.flags);
 
 	return 0;
 }
@@ -2030,8 +2022,7 @@ void sched_set_stop_task(int cpu, struct task_struct *stop)
 
 static int affine_move_task(struct rq *rq, struct task_struct *p,
 			    struct rq_flags *rf, int dest_cpu)
-	__releases(rq->lock)
-	__releases(p->pi_lock)
+	__releases(__rq_lockp(rq), &p->pi_lock)
 {
 	/* Can the task run on the task's current CPU? If so, we're done */
 	if (!cpumask_test_cpu(task_cpu(p), &p->cpus_mask)) {
@@ -2052,7 +2043,7 @@ static int affine_move_task(struct rq *rq, struct task_struct *p,
 			 * afterwards anyway.
 			 */
 			update_rq_clock(rq);
-			rq = move_queued_task(rq, p, dest_cpu);
+			rq = move_queued_task(rq, rf, p, dest_cpu);
 		}
 	}
 	task_rq_unlock(rq, p, rf);
@@ -2063,6 +2054,7 @@ static int __set_cpus_allowed_ptr_locked(struct task_struct *p,
 					 struct affinity_context *ctx,
 					 struct rq *rq,
 					 struct rq_flags *rf)
+	__releases(__rq_lockp(rq), &p->pi_lock)
 {
 	const struct cpumask *cpu_allowed_mask = task_cpu_possible_mask(p);
 	const struct cpumask *cpu_valid_mask = cpu_active_mask;
@@ -2305,6 +2297,8 @@ static inline void ttwu_do_wakeup(struct task_struct *p)
 static inline void
 ttwu_do_activate(struct rq *rq, struct task_struct *p, int wake_flags)
 {
+	lockdep_assert_rq_held(rq);
+
 	if (p->sched_contributes_to_load)
 		rq->nr_uninterruptible--;
 
@@ -2491,7 +2485,7 @@ void wake_up_if_idle(int cpu)
 
 	guard(rcu)();
 	if (is_idle_task(rcu_dereference(rq->curr))) {
-		guard(raw_spinlock_irqsave)(&rq->lock);
+		guard(rq_lock_irqsave)(rq);
 		if (is_idle_task(rq->curr))
 			resched_curr(rq);
 	}
@@ -2530,10 +2524,10 @@ static inline void ttwu_queue(struct task_struct *p, int cpu, int wake_flags)
 	if (ttwu_queue_wakelist(p, cpu, wake_flags))
 		return;
 
-	raw_spin_lock(&rq->lock);
+	raw_spin_rq_lock(rq);
 	update_rq_clock(rq);
 	ttwu_do_activate(rq, p, wake_flags);
-	raw_spin_unlock(&rq->lock);
+	raw_spin_rq_unlock(rq);
 }
 
 /*
@@ -2939,7 +2933,7 @@ int task_call_func(struct task_struct *p, task_call_f func, void *arg)
 	ret = func(p, arg);
 
 	if (rq)
-		__task_rq_unlock(rq, &rf);
+		__task_rq_unlock(rq, p, &rf);
 
 	raw_spin_unlock_irqrestore(&p->pi_lock, rf.flags);
 	return ret;
@@ -3095,7 +3089,7 @@ int sched_cgroup_fork(struct task_struct *p, struct kernel_clone_args *kargs)
 	 * resulting in more scheduling fairness.
 	 */
 	rq = this_rq();
-	raw_spin_lock(&rq->lock);
+	raw_spin_rq_lock(rq);
 
 	rq->curr->time_slice /= 2;
 	p->time_slice = rq->curr->time_slice;
@@ -3108,7 +3102,7 @@ int sched_cgroup_fork(struct task_struct *p, struct kernel_clone_args *kargs)
 		resched_curr(rq);
 	}
 	sched_task_fork(p, rq);
-	raw_spin_unlock(&rq->lock);
+	raw_spin_rq_unlock(rq);
 
 	/*
 	 * We're setting the CPU for the first time, we don't migrate,
@@ -3242,14 +3236,14 @@ void wake_up_new_task(struct task_struct *p)
 	 */
 	__set_task_cpu(p, cpu_of(rq));
 
-	raw_spin_lock(&rq->lock);
+	raw_spin_rq_lock(rq);
 	update_rq_clock(rq);
 
 	activate_task(p, rq);
 	trace_sched_wakeup_new(p);
 	wakeup_preempt(rq);
 
-	raw_spin_unlock(&rq->lock);
+	raw_spin_rq_unlock(rq);
 	raw_spin_unlock_irqrestore(&p->pi_lock, flags);
 }
 
@@ -3373,7 +3367,7 @@ static void do_balance_callbacks(struct rq *rq, struct balance_callback *head)
 	void (*func)(struct rq *rq);
 	struct balance_callback *next;
 
-	lockdep_assert_held(&rq->lock);
+	lockdep_assert_rq_held(rq);
 
 	while (head) {
 		func = head->func;
@@ -3433,9 +3427,13 @@ struct balance_callback *splice_balance_callbacks(struct rq *rq)
 	return __splice_balance_callbacks(rq, true);
 }
 
-static void __balance_callbacks(struct rq *rq)
+void __balance_callbacks(struct rq *rq, struct rq_flags *rf)
 {
+	if (rf)
+		rq_unpin_lock(rq, rf);
 	do_balance_callbacks(rq, __splice_balance_callbacks(rq, false));
+	if (rf)
+		rq_repin_lock(rq, rf);
 }
 
 void balance_callbacks(struct rq *rq, struct balance_callback *head)
@@ -3443,14 +3441,17 @@ void balance_callbacks(struct rq *rq, struct balance_callback *head)
 	unsigned long flags;
 
 	if (unlikely(head)) {
-		raw_spin_lock_irqsave(&rq->lock, flags);
+		raw_spin_rq_lock_irqsave(rq, flags);
 		do_balance_callbacks(rq, head);
-		raw_spin_unlock_irqrestore(&rq->lock, flags);
+		raw_spin_rq_unlock_irqrestore(rq, flags);
 	}
 }
 
 static inline void
-prepare_lock_switch(struct rq *rq, struct task_struct *next)
+prepare_lock_switch(struct rq *rq, struct task_struct *next,
+		    struct rq_flags *rf)
+	__releases(__rq_lockp(rq))
+	__acquires(__rq_lockp(this_rq()))
 {
 	/*
 	 * Since the runqueue lock will be released by the next
@@ -3458,24 +3459,31 @@ prepare_lock_switch(struct rq *rq, struct task_struct *next)
 	 * of the scheduler it's an obvious special-case), so we
 	 * do an early lockdep release here:
 	 */
-	spin_release(&rq->lock.dep_map, _THIS_IP_);
+	rq_unpin_lock(rq, rf);
+	spin_release(&__rq_lockp(rq)->dep_map, _THIS_IP_);
 #ifdef CONFIG_DEBUG_SPINLOCK
 	/* this is a valid case when another task releases the spinlock */
-	rq->lock.owner = next;
+	rq_lockp(rq)->owner = next;
 #endif
+	/*
+	 * Model the rq reference switcheroo.
+	 */
+	__release(__rq_lockp(rq));
+	__acquire(__rq_lockp(this_rq()));
 }
 
 static inline void finish_lock_switch(struct rq *rq)
+	__releases(__rq_lockp(rq))
 {
 	/*
 	 * If we are tracking spinlock dependencies then we have to
 	 * fix up the runqueue lock - which gets 'carried over' from
 	 * prev into current:
 	 */
-	spin_acquire(&rq->lock.dep_map, 0, 0, _THIS_IP_);
-	__balance_callbacks(rq);
+	spin_acquire(&__rq_lockp(rq)->dep_map, 0, 0, _THIS_IP_);
+	__balance_callbacks(rq, NULL);
 	hrtick_schedule_exit(rq);
-	raw_spin_unlock_irq(&rq->lock);
+	raw_spin_rq_unlock_irq(rq);
 }
 
 /*
@@ -3552,7 +3560,7 @@ prepare_task_switch(struct rq *rq, struct task_struct *prev,
  * because prev may have moved to another CPU.
  */
 static struct rq *finish_task_switch(struct task_struct *prev)
-	__releases(rq->lock)
+	__releases(__rq_lockp(this_rq()))
 {
 	struct rq *rq = this_rq();
 	struct mm_struct *mm = rq->prev_mm;
@@ -3644,7 +3652,7 @@ static struct rq *finish_task_switch(struct task_struct *prev)
  * @prev: the thread we just switched away from.
  */
 asmlinkage __visible void schedule_tail(struct task_struct *prev)
-	__releases(rq->lock)
+	__releases(__rq_lockp(this_rq()))
 {
 	/*
 	 * New tasks start with FORK_PREEMPT_COUNT, see there and
@@ -3675,7 +3683,8 @@ asmlinkage __visible void schedule_tail(struct task_struct *prev)
  */
 static __always_inline struct rq *
 context_switch(struct rq *rq, struct task_struct *prev,
-	       struct task_struct *next)
+	       struct task_struct *next, struct rq_flags *rf)
+	__releases(__rq_lockp(rq))
 {
 	prepare_task_switch(rq, prev, next);
 
@@ -3729,7 +3738,7 @@ context_switch(struct rq *rq, struct task_struct *prev,
 	 */
 	rseq_sched_switch_event(next);
 
-	prepare_lock_switch(rq, next);
+	prepare_lock_switch(rq, next, rf);
 
 	/* Here we just switch the register state and the stack. */
 	switch_to(prev, next, prev);
@@ -3989,6 +3998,7 @@ void sched_tick(void)
 	struct rq *rq = cpu_rq(cpu);
 	/* scheduler accounting goes to the donor task */
 	struct task_struct *curr;
+	struct rq_flags rf;
 	u64 resched_latency;
 
 	if (housekeeping_cpu(cpu, HK_TYPE_KERNEL_NOISE))
@@ -3996,7 +4006,7 @@ void sched_tick(void)
 
 	sched_clock_tick();
 
-	raw_spin_lock(&rq->lock);
+	rq_lock(rq, &rf);
 	curr = rq->curr;
 	update_rq_clock(rq);
 
@@ -4008,7 +4018,7 @@ void sched_tick(void)
 		resched_latency = cpu_resched_latency(rq);
 	calc_global_load_tick(rq);
 
-	raw_spin_unlock(&rq->lock);
+	rq_unlock(rq, &rf);
 
 	if (sched_feat(LATENCY_WARN) && resched_latency)
 		resched_latency_warn(cpu, resched_latency);
@@ -4072,7 +4082,7 @@ static void sched_tick_remote(struct work_struct *work)
 	 * of when exactly it is running.
 	 */
 	if (tick_nohz_tick_stopped_cpu(cpu)) {
-		guard(raw_spinlock_irqsave)(&rq->lock);
+		guard(rq_lock_irq)(rq);
 		struct task_struct *curr = rq->curr;
 
 		if (cpu_online(cpu)) {
@@ -4383,16 +4393,16 @@ static inline int take_other_rq_tasks(struct rq *rq, int cpu)
 			struct rq *src_rq;
 
 			src_rq = cpu_rq(i);
-			if (!do_raw_spin_trylock(&src_rq->lock))
+			if (!do_raw_spin_trylock(rq_lockp(src_rq)))
 				continue;
-			spin_acquire(&src_rq->lock.dep_map,
+			spin_acquire(&rq_lockp(src_rq)->dep_map,
 				     SINGLE_DEPTH_NESTING, 1, _RET_IP_);
 
 			if ((nr_migrated = migrate_pending_tasks(src_rq, rq, cpu))) {
 				sub_nr_running(src_rq, nr_migrated);
 
-				spin_release(&src_rq->lock.dep_map, _RET_IP_);
-				do_raw_spin_unlock(&src_rq->lock);
+				spin_release(&rq_lockp(src_rq)->dep_map, _RET_IP_);
+				do_raw_spin_unlock(rq_lockp(src_rq));
 
 				add_nr_running(rq, nr_migrated);
 
@@ -4402,8 +4412,8 @@ static inline int take_other_rq_tasks(struct rq *rq, int cpu)
 				return 1;
 			}
 
-			spin_release(&src_rq->lock.dep_map, _RET_IP_);
-			do_raw_spin_unlock(&src_rq->lock);
+			spin_release(&rq_lockp(src_rq)->dep_map, _RET_IP_);
+			do_raw_spin_unlock(rq_lockp(src_rq));
 		}
 	} while (++topo_mask < end_mask);
 
@@ -4482,16 +4492,16 @@ static inline void prio_balance(struct rq *rq, const int cpu)
 			if (cpu != dest_cpu) {
 				struct rq *dest_rq = cpu_rq(dest_cpu);
 
-				if (do_raw_spin_trylock(&dest_rq->lock)) {
+				if (do_raw_spin_trylock(rq_lockp(dest_rq))) {
 					cpumask_clear_cpu(dest_cpu, &mask);
 
-					spin_acquire(&dest_rq->lock.dep_map,
+					spin_acquire(&rq_lockp(dest_rq)->dep_map,
 						     SINGLE_DEPTH_NESTING, 1, _RET_IP_);
 
 					__move_queued_task(rq, p, dest_rq, dest_cpu);
 
-					spin_release(&dest_rq->lock.dep_map, _RET_IP_);
-					do_raw_spin_unlock(&dest_rq->lock);
+					spin_release(&rq_lockp(dest_rq)->dep_map, _RET_IP_);
+					do_raw_spin_unlock(rq_lockp(dest_rq));
 				}
 			}
 		}
@@ -4516,6 +4526,7 @@ static inline void check_curr(struct task_struct *p, struct rq *rq)
 
 static inline struct task_struct *
 choose_next_task(struct rq *rq, int cpu)
+	__must_hold(__rq_lockp(rq))
 {
 	struct task_struct *next = sched_rq_first_task(rq);
 
@@ -4631,6 +4642,7 @@ static void __sched notrace __schedule(int sched_mode)
 	bool is_switch = false;
 	unsigned long *switch_count;
 	unsigned long prev_state;
+	struct rq_flags rf;
 	struct rq *rq;
 	int cpu;
 
@@ -4665,7 +4677,7 @@ static void __sched notrace __schedule(int sched_mode)
 	 * barrier matches a full barrier in the proximity of the membarrier
 	 * system call exit.
 	 */
-	raw_spin_lock(&rq->lock);
+	rq_lock(rq, &rf);
 	smp_mb__after_spinlock();
 
 	hrtick_schedule_enter(rq);
@@ -4738,14 +4750,15 @@ picked:
 		trace_sched_switch(preempt, prev, next, prev_state);
 
 		/* Also unlocks the rq: */
-		rq = context_switch(rq, prev, next);
+		rq = context_switch(rq, prev, next, &rf);
 
 		cpu = cpu_of(rq);
 	} else {
-		__balance_callbacks(rq);
+		rq_unpin_lock(rq, &rf);
+		__balance_callbacks(rq, NULL);
 		prio_balance(rq, cpu);
 		hrtick_schedule_exit(rq);
-		raw_spin_unlock_irq(&rq->lock);
+		raw_spin_rq_unlock_irq(rq);
 	}
 	trace_sched_exit_tp(is_switch);
 }
@@ -5154,8 +5167,8 @@ void rt_mutex_setprio(struct task_struct *p, struct task_struct *pi_task)
 out_unlock:
 	/* Caller holds task_struct::pi_lock, IRQs are still disabled */
 
-	__balance_callbacks(rq);
-	__task_rq_unlock(rq, &rf);
+	__balance_callbacks(rq, &rf);
+	__task_rq_unlock(rq, p, &rf);
 }
 #endif /* CONFIG_RT_MUTEXES */
 
@@ -5577,7 +5590,7 @@ void __init init_idle(struct task_struct *idle, int cpu)
 	unsigned long flags;
 
 	raw_spin_lock_irqsave(&idle->pi_lock, flags);
-	raw_spin_lock(&rq->lock);
+	raw_spin_rq_lock(rq);
 
 	idle->last_ran = rq->clock_task;
 	idle->__state = TASK_RUNNING;
@@ -5605,7 +5618,7 @@ void __init init_idle(struct task_struct *idle, int cpu)
 	rcu_assign_pointer(rq->curr, idle);
 	idle->on_cpu = 1;
 
-	raw_spin_unlock(&rq->lock);
+	raw_spin_rq_unlock(rq);
 	raw_spin_unlock_irqrestore(&idle->pi_lock, flags);
 
 	/* Set the preempt count _outside_ the spinlocks! */
@@ -5678,11 +5691,17 @@ static int __balance_push_cpu_stop(void *arg)
 	int cpu;
 
 	scoped_guard (raw_spinlock_irq, &p->pi_lock) {
+		/*
+		 * We may change the underlying rq, but the locks held will
+		 * appropriately be "transferred" when switching.
+		 */
+		context_unsafe_alias(rq);
+
 		cpu = select_fallback_rq(rq->cpu, p);
 		rq_lock(rq, &rf);
 		update_rq_clock(rq);
 		if (task_rq(p) == rq && task_on_rq_queued(p))
-			rq = move_queued_task(rq, p, cpu);
+			rq = move_queued_task(rq, &rf, p, cpu);
 		rq_unlock(rq, &rf);
 	}
 
@@ -5698,10 +5717,11 @@ static DEFINE_PER_CPU(struct cpu_stop_work, push_work);
  * effective when the hotplug motion is down.
  */
 static void balance_push(struct rq *rq)
+	__must_hold(__rq_lockp(rq))
 {
 	struct task_struct *push_task = rq->curr;
 
-	lockdep_assert_held(&rq->lock);
+	lockdep_assert_rq_held(rq);
 
 	/*
 	 * Ensure the thing is persistent until balance_push_set(.on = false);
@@ -5735,9 +5755,9 @@ static void balance_push(struct rq *rq)
 		 */
 		if (!rq->nr_running && !rq_has_pinned_tasks(rq) &&
 		    rcuwait_active(&rq->hotplug_wait)) {
-			raw_spin_unlock(&rq->lock);
+			raw_spin_rq_unlock(rq);
 			rcuwait_wake_up(&rq->hotplug_wait);
-			raw_spin_lock(&rq->lock);
+			raw_spin_rq_lock(rq);
 		}
 		return;
 	}
@@ -5748,7 +5768,7 @@ static void balance_push(struct rq *rq)
 	 * Both preemption and IRQs are still disabled.
 	 */
 	preempt_disable();
-	raw_spin_unlock(&rq->lock);
+	raw_spin_rq_unlock(rq);
 	stop_one_cpu_nowait(rq->cpu, __balance_push_cpu_stop, push_task,
 			    this_cpu_ptr(&push_work));
 	preempt_enable();
@@ -5757,7 +5777,7 @@ static void balance_push(struct rq *rq)
 	 * schedule(). The next pick is obviously going to be the stop task
 	 * which kthread_is_per_cpu() and will push this task away.
 	 */
-	raw_spin_lock(&rq->lock);
+	raw_spin_rq_lock(rq);
 }
 
 static void balance_push_set(int cpu, bool on)
@@ -5823,18 +5843,18 @@ static inline void sched_set_rq_online(struct rq *rq, int cpu)
 {
 	unsigned long flags;
 
-	raw_spin_lock_irqsave(&rq->lock, flags);
+	raw_spin_rq_lock_irqsave(rq, flags);
 	set_rq_online(rq);
-	raw_spin_unlock_irqrestore(&rq->lock, flags);
+	raw_spin_rq_unlock_irqrestore(rq, flags);
 }
 
 static inline void sched_set_rq_offline(struct rq *rq, int cpu)
 {
 	unsigned long flags;
 
-	raw_spin_lock_irqsave(&rq->lock, flags);
+	raw_spin_rq_lock_irqsave(rq, flags);
 	set_rq_offline(rq);
-	raw_spin_unlock_irqrestore(&rq->lock, flags);
+	raw_spin_rq_unlock_irqrestore(rq, flags);
 }
 
 /*
@@ -6032,7 +6052,7 @@ static void dump_rq_tasks(struct rq *rq, const char *loglvl)
 	struct task_struct *g, *p;
 	int cpu = cpu_of(rq);
 
-	lockdep_assert_held(&rq->lock);
+	lockdep_assert_rq_held(rq);
 
 	printk("%sCPU%d enqueued tasks (%u total):\n", loglvl, cpu, rq->nr_running);
 	for_each_process_thread(g, p) {
@@ -6054,12 +6074,12 @@ int sched_cpu_dying(unsigned int cpu)
 	/* Handle pending wakeups and then migrate everything off */
 	sched_tick_stop(cpu);
 
-	raw_spin_lock_irqsave(&rq->lock, flags);
+	raw_spin_rq_lock_irqsave(rq, flags);
 	if (rq->nr_running != 1 || rq_has_pinned_tasks(rq)) {
 		WARN(true, "Dying CPU not properly vacated!");
 		dump_rq_tasks(rq, KERN_WARNING);
 	}
-	raw_spin_unlock_irqrestore(&rq->lock, flags);
+	raw_spin_rq_unlock_irqrestore(rq, flags);
 
 	calc_load_migrate(rq);
 	hrtick_clear(rq);
@@ -6190,7 +6210,7 @@ void __init sched_init(void)
 		rq->prio_idx = rq->prio;
 #endif
 
-		raw_spin_lock_init(&rq->lock);
+		raw_spin_lock_init(rq_lockp(rq));
 		rq->nr_running = rq->nr_uninterruptible = 0;
 		rq->calc_load_active = 0;
 		rq->calc_load_update = jiffies + LOAD_FREQ;
@@ -7476,12 +7496,15 @@ static DEFINE_PER_CPU(struct sched_change_ctx, sched_change_ctx);
 struct sched_change_ctx *sched_change_begin(struct task_struct *p, unsigned int flags)
 {
 	struct sched_change_ctx *ctx = this_cpu_ptr(&sched_change_ctx);
+	struct rq *rq = task_rq(p);
 
 	/*
 	 * Must exclusively use matched flags since this is both dequeue and
 	 * enqueue.
 	 */
 	WARN_ON_ONCE(flags & 0xFFFF0000);
+
+	lockdep_assert_rq_held(rq);
 
 	*ctx = (struct sched_change_ctx){
 		.p = p,
@@ -7496,6 +7519,8 @@ void sched_change_end(struct sched_change_ctx *ctx)
 {
 	struct task_struct *p = ctx->p;
 	struct rq *rq = task_rq(ctx->p);
+
+	lockdep_assert_rq_held(rq);
 
 	/* Trigger resched if task sched_prio has been modified. */
 	if (ctx->queued) {
