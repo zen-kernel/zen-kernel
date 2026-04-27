@@ -501,19 +501,20 @@ void tcp_ca_openreq_child(struct sock *sk, const struct dst_entry *dst)
 	bool ca_got_dst = false;
 
 	icsk->icsk_ca_initialized = 0;
+	tcp_set_ecn_low_from_dst(sk, dst);
 
 	if (ca_key != TCP_CA_UNSPEC) {
-		const struct tcp_congestion_ops *ca;
+	const struct tcp_congestion_ops *ca;
 
-		rcu_read_lock();
-		ca = tcp_ca_find_key(ca_key);
-		if (likely(ca && bpf_try_module_get(ca, ca->owner))) {
-			icsk->icsk_ca_dst_locked = tcp_ca_dst_locked(dst);
-			WRITE_ONCE(icsk->icsk_ca_ops, ca);
-			ca_got_dst = true;
-		}
-		rcu_read_unlock();
+	rcu_read_lock();
+	ca = tcp_ca_find_key(ca_key);
+	if (likely(ca && bpf_try_module_get(ca, ca->owner))) {
+		icsk->icsk_ca_dst_locked = tcp_ca_dst_locked(dst);
+		WRITE_ONCE(icsk->icsk_ca_ops, ca);
+		ca_got_dst = true;
 	}
+	rcu_read_unlock();
+}
 
 	/* If no valid choice made yet, assign current system default ca. */
 	if (!ca_got_dst &&
