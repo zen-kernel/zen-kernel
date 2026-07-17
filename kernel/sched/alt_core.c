@@ -5143,8 +5143,8 @@ void rt_mutex_post_schedule(void)
 void rt_mutex_setprio(struct task_struct *p, struct task_struct *pi_task)
 {
 	int prio, queue_flag = DEQUEUE_SAVE | DEQUEUE_MOVE | DEQUEUE_NOCLOCK;
+	struct rq_flags rf;
 	struct rq *rq;
-	raw_spinlock_t *lock;
 
 	/* XXX used to be waiter->prio, not waiter->task->prio */
 	prio = __rt_effective_prio(pi_task, p->normal_prio);
@@ -5155,7 +5155,8 @@ void rt_mutex_setprio(struct task_struct *p, struct task_struct *pi_task)
 	if (p->pi_top_task == pi_task && prio == p->prio)
 		return;
 
-	rq = __task_access_lock(p, &lock);
+	rq = __task_rq_lock(p, &rf);
+	update_rq_clock(rq);
 	/*
 	 * Set under pi_lock && rq->lock, such that the value can be used under
 	 * either lock.
@@ -5201,18 +5202,8 @@ void rt_mutex_setprio(struct task_struct *p, struct task_struct *pi_task)
 out_unlock:
 	/* Caller holds task_struct::pi_lock, IRQs are still disabled */
 
-	/*
-	 * __balance_callbacks() requires rq->lock, but __task_access_lock()
-	 * does not take it for a task which is neither on_cpu nor queued
-	 * (lock == NULL).  Running the callbacks without the lock races the
-	 * CPU owning this rq: if that CPU is just entering idle, its newly
-	 * queued balance callback can be stolen here, and
-	 * trigger_active_balance() then unlocks and re-acquires a
-	 * src_rq->lock this context does not own, leaking it locked.
-	 */
-	if (lock)
-		__balance_callbacks(rq);
-	__task_access_unlock(p, lock);
+	__balance_callbacks(rq);
+	__task_rq_unlock(rq, &rf);
 }
 #endif /* CONFIG_RT_MUTEXES */
 
