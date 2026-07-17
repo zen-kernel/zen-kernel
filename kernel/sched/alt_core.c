@@ -326,43 +326,6 @@ EXPORT_SYMBOL(__trace_set_current_state);
  */
 
 /*
- * Context: p->pi_lock
- */
-static inline struct rq *
-task_access_lock_irqsave(struct task_struct *p, raw_spinlock_t **plock, unsigned long *flags)
-{
-	struct rq *rq;
-	for (;;) {
-		rq = task_rq(p);
-		if (p->on_cpu || task_on_rq_queued(p)) {
-			raw_spin_lock_irqsave(&rq->lock, *flags);
-			if (likely((p->on_cpu || task_on_rq_queued(p)) && rq == task_rq(p))) {
-				*plock = &rq->lock;
-				return rq;
-			}
-			raw_spin_unlock_irqrestore(&rq->lock, *flags);
-		} else if (task_on_rq_migrating(p)) {
-			do {
-				cpu_relax();
-			} while (unlikely(task_on_rq_migrating(p)));
-		} else {
-			raw_spin_lock_irqsave(&p->pi_lock, *flags);
-			if (likely(!p->on_cpu && !p->on_rq && rq == task_rq(p))) {
-				*plock = &p->pi_lock;
-				return rq;
-			}
-			raw_spin_unlock_irqrestore(&p->pi_lock, *flags);
-		}
-	}
-}
-
-static inline void
-task_access_unlock_irqrestore(struct task_struct *p, raw_spinlock_t *lock, unsigned long *flags)
-{
-	raw_spin_unlock_irqrestore(lock, *flags);
-}
-
-/*
  * __task_rq_lock - lock the rq @p resides on.
  */
 struct rq *__task_rq_lock(struct task_struct *p, struct rq_flags *rf)
@@ -1204,11 +1167,10 @@ int task_state_match(struct task_struct *p, unsigned int state)
  */
 unsigned long wait_task_inactive(struct task_struct *p, unsigned int match_state)
 {
-	unsigned long flags;
 	int running, queued, match;
+	struct rq_flags rf;
 	unsigned long ncsw;
 	struct rq *rq;
-	raw_spinlock_t *lock;
 
 	for (;;) {
 		rq = task_rq(p);
@@ -1235,7 +1197,7 @@ unsigned long wait_task_inactive(struct task_struct *p, unsigned int match_state
 		 * lock now, to be *sure*. If we're wrong, we'll
 		 * just go back and repeat.
 		 */
-		task_access_lock_irqsave(p, &lock, &flags);
+		rq = task_rq_lock(p, &rf);
 		trace_sched_wait_task(p);
 		running = task_on_cpu(p);
 		queued = p->on_rq;
@@ -1249,7 +1211,7 @@ unsigned long wait_task_inactive(struct task_struct *p, unsigned int match_state
 				queued = 1;
 			ncsw = p->nvcsw | LONG_MIN; /* sets MSB */
 		}
-		task_access_unlock_irqrestore(p, lock, &flags);
+		task_rq_unlock(rq, p, &rf);
 
 		/*
 		 * If it changed from the expected state, bail out now.
@@ -3915,9 +3877,8 @@ static inline void update_curr(struct rq *rq, struct task_struct *p)
  */
 unsigned long long task_sched_runtime(struct task_struct *p)
 {
-	unsigned long flags;
+	struct rq_flags rf;
 	struct rq *rq;
-	raw_spinlock_t *lock;
 	u64 ns;
 
 #ifdef CONFIG_64BIT
@@ -3936,7 +3897,7 @@ unsigned long long task_sched_runtime(struct task_struct *p)
 		return tsk_seruntime(p);
 #endif
 
-	rq = task_access_lock_irqsave(p, &lock, &flags);
+	rq = task_rq_lock(p, &rf);
 	/*
 	 * Must be ->curr _and_ ->on_rq.  If dequeued, we would
 	 * project cycles that may never be accounted to this
@@ -3947,7 +3908,7 @@ unsigned long long task_sched_runtime(struct task_struct *p)
 		update_curr(rq, p);
 	}
 	ns = tsk_seruntime(p);
-	task_access_unlock_irqrestore(p, lock, &flags);
+	task_rq_unlock(rq, p, &rf);
 
 	return ns;
 }
