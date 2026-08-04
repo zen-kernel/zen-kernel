@@ -76,7 +76,7 @@ EXPORT_TRACEPOINT_SYMBOL_GPL(sched_entry_tp);
 EXPORT_TRACEPOINT_SYMBOL_GPL(sched_exit_tp);
 EXPORT_TRACEPOINT_SYMBOL_GPL(sched_set_need_resched_tp);
 
-#define sched_feat(x)	(1)
+#define sched_feat(x)	(0)
 /*
  * Print a warning if need_resched is set for the given duration (if
  * LATENCY_WARN is enabled).
@@ -488,11 +488,6 @@ static void update_rq_clock_task(struct rq *rq, s64 delta)
 #endif
 
 	rq->clock_task += delta;
-
-#ifdef CONFIG_HAVE_SCHED_AVG_IRQ
-	if ((irq_delta + steal))
-		update_irq_load_avg(rq, irq_delta + steal);
-#endif
 }
 
 __always_inline void update_rq_clock(struct rq *rq)
@@ -5029,7 +5024,6 @@ static void __sched notrace __schedule(int sched_mode)
 picked:
 	clear_tsk_need_resched(prev);
 	clear_preempt_need_resched();
-	rq->last_seen_need_resched_ns = 0;
 
 	is_switch = prev != next;
 	if (likely(is_switch)) {
