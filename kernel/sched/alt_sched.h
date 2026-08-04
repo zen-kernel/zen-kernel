@@ -99,8 +99,13 @@ static inline int task_on_rq_migrating(struct task_struct *p)
 #define WF_EXEC         0x02 /* Wakeup after exec; maps to SD_BALANCE_EXEC */
 #define WF_FORK         0x04 /* Wakeup after fork; maps to SD_BALANCE_FORK */
 #define WF_TTWU         0x08 /* Wakeup;            maps to SD_BALANCE_WAKE */
-
-#define WF_SYNC         0x10 /* Waker goes to sleep after wakeup */
+/*
+ * Hint that the caller expects the waker to sleep soon.
+ * Scheduler classes may use it for placement or preemption.
+ * Callers must not rely on it to prevent migration,
+ * preserve CPU locality or make the wakee run next.
+ */
+#define WF_SYNC         0x10
 #define WF_MIGRATED     0x20 /* Internal use, task got migrated */
 #define WF_CURRENT_CPU  0x40 /* Prefer to move the wakee to the current CPU. */
 
@@ -311,7 +316,7 @@ struct rq {
 
 	/* Scratch cpumask to be temporarily used under rq_lock */
 	cpumask_var_t		scratch_mask;
-};
+} __no_randomize_layout;
 
 extern unsigned int sysctl_sched_base_slice;
 
@@ -798,6 +803,8 @@ extern void schedule_idle(void);
  */
 #define SCHED_FLAG_SUGOV	0x10000000
 
+asmlinkage void schedule_user(void);
+
 #ifdef CONFIG_MEMBARRIER
 /*
  * The scheduler provides memory barriers required by membarrier between:
@@ -1136,7 +1143,8 @@ queue_balance_callback(struct rq *rq,
 	 * balance_push() is active, see the comment with
 	 * balance_push_callback.
 	 */
-	if (unlikely(head->next || rq->balance_callback == &balance_push_callback))
+	if (unlikely(head->next || rq->balance_callback == head ||
+		     rq->balance_callback == &balance_push_callback))
 		return;
 
 	head->func = func;
