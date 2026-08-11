@@ -198,10 +198,7 @@ static inline void update_sched_preempt_mask(struct rq *rq)
 	if (prio == last_prio)
 		return;
 
-	rq->prio = prio;
-#ifdef CONFIG_SCHED_PDS
-	rq->prio_idx = sched_prio2idx(rq->prio, rq);
-#endif
+	sched_rq_set_prio(rq, prio);
 
 	int cpu = cpu_of(rq);
 	bool set = prio > last_prio;
@@ -660,8 +657,8 @@ unsigned long get_wchan(struct task_struct *p)
 											\
 	__list_del_entry(&p->sq_node);							\
 	if (p->sq_node.prev == p->sq_node.next) {					\
-		clear_bit(sched_idx2prio(p->sq_node.next - &rq->queue.heads[0], rq),	\
-			  rq->queue.bitmap);						\
+		__clear_bit(sched_idx2prio(p->sq_node.next - &rq->queue.heads[0], rq),	\
+			    rq->queue.bitmap);						\
 		func;									\
 	}
 
@@ -672,7 +669,7 @@ unsigned long get_wchan(struct task_struct *p)
 	TASK_SCHED_PRIO_IDX(p, rq, idx, prio);						\
 	list_add_tail(&p->sq_node, &rq->queue.heads[idx]);				\
 	if (list_is_first(&p->sq_node, &rq->queue.heads[idx])) {			\
-		set_bit(prio, rq->queue.bitmap);					\
+		__set_bit(prio, rq->queue.bitmap);					\
 		func;									\
 	}										\
 	}
@@ -740,14 +737,14 @@ void requeue_task(struct task_struct *p, struct rq *rq, int flags)
 
 	__list_del_entry(node);
 	if (node->prev == node->next && (deq_idx = node->next - &rq->queue.heads[0]) != idx)
-		clear_bit(sched_idx2prio(deq_idx, rq), rq->queue.bitmap);
+		__clear_bit(sched_idx2prio(deq_idx, rq), rq->queue.bitmap);
 
 	if (flags & ENQUEUE_HEAD)
 		list_add(node, &rq->queue.heads[idx]);
 	else
 		list_add_tail(node, &rq->queue.heads[idx]);
 	if (list_is_first(node, &rq->queue.heads[idx]))
-		set_bit(prio, rq->queue.bitmap);
+		__set_bit(prio, rq->queue.bitmap);
 	update_sched_preempt_mask(rq);
 }
 
@@ -6512,11 +6509,8 @@ void __init sched_init(void)
 		raw_spin_lock_init(&per_cpu(sched_smt_idle_lock, i));
 #endif
 		sched_queue_init(&rq->queue);
-		rq->prio = IDLE_TASK_SCHED_PRIO;
+		sched_rq_set_prio(rq, IDLE_TASK_SCHED_PRIO);
 		rq->prio_balance_time = 0;
-#ifdef CONFIG_SCHED_PDS
-		rq->prio_idx = rq->prio;
-#endif
 
 		raw_spin_lock_init(rq_lockp(rq));
 		rq->nr_running = rq->nr_uninterruptible = 0;
