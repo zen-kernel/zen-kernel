@@ -7,6 +7,7 @@
 #include <linux/mmu_context.h>
 #include <linux/profile.h>
 #include <linux/psi.h>
+#include <linux/sched/clock.h>
 #include <linux/stop_machine.h>
 #include <linux/sched/rseq_api.h>
 #include <linux/sched/stat.h>
@@ -286,6 +287,9 @@ static inline bool is_migration_disabled(struct task_struct *p)
 }
 
 extern unsigned int sysctl_sched_base_slice;
+
+/* Reschedule if less than this many μs left */
+#define RESCHED_NS		(100 << 10)
 
 extern unsigned long rq_load_util(struct rq *rq, unsigned long max);
 
