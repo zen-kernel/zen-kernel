@@ -806,10 +806,17 @@ change:
 
 	/* Avoid rq from going away on us: */
 	preempt_disable();
-	head = splice_balance_callbacks(rq);
 #ifdef CONFIG_SCHED_ALT
+	/*
+	 * task_access_lock() does not acquire rq->lock for a task which is
+	 * neither on_cpu nor queued (rf.lock == NULL).  Splicing the balance
+	 * callback list without the lock would race the CPU owning this rq
+	 * (same class of bug as in rt_mutex_setprio()).
+	 */
+	head = (rf.lock) ? splice_balance_callbacks(rq):NULL;
 	task_access_unlock(p, &rf);
 #else
+	head = splice_balance_callbacks(rq);
 	task_rq_unlock(rq, p, &rf);
 #endif /* !CONFIG_SCHED_ALT */
 
