@@ -1156,7 +1156,7 @@ static int vhost_vdpa_va_map(struct vhost_vdpa *v,
 	mmap_read_lock(dev->mm);
 
 	while (size) {
-		vma = find_vma(dev->mm, uaddr);
+		vma = vma_lookup(dev->mm, uaddr);
 		if (!vma) {
 			ret = -EINVAL;
 			break;
