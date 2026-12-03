@@ -1622,7 +1622,11 @@ void wq_worker_tick(struct task_struct *task)
 
 	raw_spin_unlock(&pool->lock);
 
+#ifdef CONFIG_SCHED_ALT
+	delta = worker->task->sched_time - worker->current_at;
+#else /* !CONFIG_SCHED_ALT */
 	delta = READ_ONCE(worker->task->se.sum_exec_runtime) - worker->current_at;
+#endif
 	trace_workqueue_cpu_intensive(pwq, worker->current_work,
 				      worker->current_func,
 				      div_u64(delta, NSEC_PER_USEC));
