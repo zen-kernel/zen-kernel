@@ -1483,7 +1483,8 @@ static void block_task(struct rq *rq, struct task_struct *p, unsigned long task_
 	 *
 	 * Where __schedule() and ttwu() have matching control dependencies.
 	 *
-	 * After this, schedule() must not care about p->state any more.
+	 * Once the caller invokes block_task(), schedule() must not care about
+	 * p->state any more.
 	 */
 	dequeue_task(p, rq, DEQUEUE_SLEEP);
 
