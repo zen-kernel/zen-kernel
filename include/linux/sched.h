@@ -883,6 +883,8 @@ struct task_struct {
 	int				recent_used_cpu;
 	int				wake_cpu;
 #endif /* !CONFIG_SCHED_ALT */
+	/* CPU charged while is_blocked && in_iowait. */
+	int				iowait_cpu;
 
 	int				prio;
 	int				static_prio;
