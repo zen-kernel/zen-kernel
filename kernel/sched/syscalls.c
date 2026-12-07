@@ -776,9 +776,9 @@ change:
 
 	if (prev_class != next_class)
 		queue_flags |= DEQUEUE_CLASS;
-#endif /* !CONFIG_SCHED_ALT */
 
 	scx_prepare_setscheduler(p, policy);
+#endif /* !CONFIG_SCHED_ALT */
 
 	scoped_guard (sched_change, p, queue_flags) {
 
