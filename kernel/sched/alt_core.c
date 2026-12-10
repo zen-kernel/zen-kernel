@@ -1797,6 +1797,7 @@ void __set_cpus_allowed_force(struct task_struct *p, const struct cpumask *new_m
 
 void set_cpus_allowed_force(struct task_struct *p, const struct cpumask *new_mask)
 {
+	guard(raw_spinlock_irq)(&p->pi_lock);
 	__set_cpus_allowed_force(p, new_mask);
 }
 
