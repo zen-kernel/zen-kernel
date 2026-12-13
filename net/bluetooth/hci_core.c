@@ -48,6 +48,11 @@ static void hci_rx_work(struct work_struct *work);
 static void hci_cmd_work(struct work_struct *work);
 static void hci_tx_work(struct work_struct *work);
 
+static char acl_reserve_for[64];
+module_param_string(acl_reserve_for, acl_reserve_for, sizeof(acl_reserve_for), 0444);
+MODULE_PARM_DESC(acl_reserve_for,
+		 "Reserve one ACL credit for peers on this Intel USB interface");
+
 /* HCI device list */
 LIST_HEAD(hci_dev_list);
 DEFINE_RWLOCK(hci_dev_list_lock);
@@ -3472,6 +3477,26 @@ static void hci_link_tx_to(struct hci_dev *hdev, __u8 type)
 	hci_dev_unlock(hdev);
 }
 
+static bool hci_acl_reserve_enabled(struct hci_dev *hdev)
+{
+	struct device *parent = hdev->dev.parent;
+
+	return hdev->bus == HCI_USB && hdev->manufacturer == 2 &&
+	       hdev->acl_pkts == 4 && parent &&
+	       !strcmp(dev_name(parent), acl_reserve_for);
+}
+
+/* Removing a peer can release credits or lift the per-link limit.
+ * A blocked queue may have no further completion to wake it.
+ */
+void hci_acl_reschedule(struct hci_dev *hdev)
+{
+	if (acl_reserve_for[0] && hdev->acl_cnt &&
+	    hci_conn_num(hdev, ACL_LINK) && test_bit(HCI_UP, &hdev->flags) &&
+	    hci_acl_reserve_enabled(hdev))
+		hci_sched_tx(hdev);
+}
+
 static struct hci_chan *hci_chan_sent(struct hci_dev *hdev, __u8 type,
 				      int *quote)
 {
@@ -3480,8 +3505,19 @@ static struct hci_chan *hci_chan_sent(struct hci_dev *hdev, __u8 type,
 	unsigned int num = 0, min = ~0, cur_prio = 0;
 	struct hci_conn *conn;
 	int conn_num = 0;
+	bool reserve = acl_reserve_for[0] && type == ACL_LINK &&
+		       hci_conn_num(hdev, ACL_LINK) > 1 &&
+		       hci_acl_reserve_enabled(hdev);
 
 	BT_DBG("%s", hdev->name);
+
+	/* If completions stop, allow one final send after the normal
+	 * timeout. Otherwise the idle credit could mask a full TX stall
+	 * indefinitely from the zero-credit timeout check.
+	 */
+	if (reserve && hdev->acl_cnt == 1 &&
+	    time_after(jiffies, hdev->acl_last_tx + HCI_ACL_TX_TIMEOUT))
+		reserve = false;
 
 	rcu_read_lock();
 
@@ -3495,6 +3531,12 @@ static struct hci_chan *hci_chan_sent(struct hci_dev *hdev, __u8 type,
 			continue;
 
 		conn_num++;
+
+		/* Skip saturated peers before comparing channel priorities.
+		 * A lower priority peer must still be able to use the last slot.
+		 */
+		if (reserve && conn->sent >= hdev->acl_pkts - 1)
+			continue;
 
 		list_for_each_entry_rcu(tmp, &conn->chan_list, list) {
 			struct sk_buff *skb;
@@ -3530,6 +3572,10 @@ static struct hci_chan *hci_chan_sent(struct hci_dev *hdev, __u8 type,
 		return NULL;
 
 	hci_quote_sent(chan->conn, num, quote);
+
+	/* Bound the burst even when only one peer has queued data. */
+	if (reserve)
+		*quote = min_t(int, *quote, hdev->acl_pkts - 1 - chan->conn->sent);
 
 	BT_DBG("chan %p quote %d", chan, *quote);
 	return chan;

@@ -2362,6 +2362,7 @@ int __hci_cmd_send(struct hci_dev *hdev, u16 opcode, u32 plen,
 
 int hci_send_cmd(struct hci_dev *hdev, __u16 opcode, __u32 plen,
 		 const void *param);
+void hci_acl_reschedule(struct hci_dev *hdev);
 void hci_send_acl(struct hci_chan *chan, struct sk_buff *skb, __u16 flags);
 void hci_send_sco(struct hci_conn *conn, struct sk_buff *skb);
 void hci_send_iso(struct hci_conn *conn, struct sk_buff *skb);

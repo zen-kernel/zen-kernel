@@ -1298,6 +1298,7 @@ void hci_conn_del(struct hci_conn *conn)
 			hdev->acl_cnt = hdev->acl_pkts;
 		else
 			hdev->acl_cnt += conn->sent;
+		hci_acl_reschedule(hdev);
 		break;
 	case LE_LINK:
 		cancel_delayed_work(&conn->le_conn_timeout);

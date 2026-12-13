@@ -658,6 +658,16 @@ Kernel parameters
 			embedded devices based on command line input.
 			See Documentation/block/cmdline-partition.rst
 
+	bluetooth.acl_reserve_for=
+			[BT] USB interface name (for example 1-2:1.0).
+			On an Intel USB controller with four BR/EDR ACL
+			credits, limit one link to three outstanding packets
+			while multiple BR/EDR links exist. This leaves room
+			for a second link but may reduce audio throughput.
+			After the ACL TX timeout the next scheduling pass
+			can use the last credit, restarting the timeout.
+			Disabled by default. Experimental.
+
 	boot_delay=	[KNL,EARLY]
 			Milliseconds to delay each printk during boot.
 			Only works if CONFIG_BOOT_PRINTK_DELAY is enabled,
