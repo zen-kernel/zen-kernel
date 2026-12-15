@@ -286,7 +286,6 @@ static void __setscheduler_params(struct task_struct *p,
 	p->static_prio = NICE_TO_PRIO(attr->sched_nice);
 #endif /* CONFIG_SCHED_ALT */
 
-#ifndef CONFIG_SCHED_ALT
 	/* rt-policy tasks do not have a timerslack */
 	if (rt_or_dl_task_policy(p)) {
 		p->timer_slack_ns = 0;
@@ -294,7 +293,6 @@ static void __setscheduler_params(struct task_struct *p,
 		/* when switching back to non-rt policy, restore timerslack */
 		p->timer_slack_ns = p->default_timer_slack_ns;
 	}
-#endif /* !CONFIG_SCHED_ALT */
 
 	/*
 	 * __sched_setscheduler() ensures attr->sched_priority == 0 when
