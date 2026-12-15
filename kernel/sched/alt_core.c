@@ -1489,6 +1489,8 @@ static void block_task(struct rq *rq, struct task_struct *p, unsigned long task_
 	 * p->state any more.
 	 */
 	dequeue_task(p, rq, DEQUEUE_SLEEP);
+	if (!rq->nr_running)
+		rq_load_update(rq);
 	__block_task(rq, p);
 }
 
