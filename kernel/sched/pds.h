@@ -192,6 +192,7 @@ static inline void sched_task_ttwu(struct task_struct *p)
 	u64 boost;
 	bool used_slice = sched_task_used_slice(p);
 	bool long_run = sched_task_long_run(p);
+	bool rescue = false;
 
 	p->wake_sched_time = p->sched_time;
 	if (used_slice) {
@@ -204,9 +205,12 @@ static inline void sched_task_ttwu(struct task_struct *p)
 		return;
 
 	if (p->credit_wake) {
+		u64 run = p->sched_time - p->credit_sched_time;
+
 		p->wake_period += (s64)(now - p->credit_wake - p->wake_period) >> 3;
-		if (p->sched_time - p->credit_sched_time > (u64)delta)
+		if (run > (u64)delta)
 			used_slice = true;
+		rescue = run <= 2 * (u64)delta;
 	}
 	p->credit_wake = now;
 	p->credit_sched_time = p->sched_time;
@@ -217,9 +221,13 @@ static inline void sched_task_ttwu(struct task_struct *p)
 		boost = max_t(u64, boost, 4);
 	else if (p->wake_period <= (1ULL << (sched_boost_shift + 4)))
 		boost = max_t(u64, boost, 3);
+	else
+		rescue = false;
 	credit = SCHED_NICE_DELTA(p) - max_t(s64, NICE_WIDTH / 8 + 1,
 					     SCHED_NICE_DELTA(p) - (s64)boost);
-	credit = used_slice ? 0 : max_t(s64, credit, 0);
+	credit = max_t(s64, credit, 0);
+	if (used_slice)
+		credit = rescue ? min_t(s64, credit, 1) : 0;
 	if (long_run)
 		credit = min_t(s64, credit, 2);
 
