@@ -2179,6 +2179,19 @@ static inline int select_task_rq(struct task_struct *p, int wake_flags)
 			goto out;
 		}
 	}
+	if (wake_flags & WF_FORK) {
+		unsigned int nr, min_nr = UINT_MAX;
+		int i;
+
+		for_each_cpu_wrap(i, &allow_mask, prev_cpu) {
+			nr = cpu_rq(i)->nr_running;
+			if (nr < min_nr) {
+				min_nr = nr;
+				new_cpu = i;
+			}
+		}
+		goto out;
+	}
 	new_cpu = best_mask_cpu(prev_cpu, &allow_mask);
 
 out:
@@ -3456,7 +3469,7 @@ void wake_up_new_task(struct task_struct *p)
 
 	raw_spin_lock_irqsave(&p->pi_lock, flags);
 	WRITE_ONCE(p->__state, TASK_RUNNING);
-	rq = cpu_rq(select_task_rq(p, 0));
+	rq = cpu_rq(select_task_rq(p, WF_FORK));
 	/*
 	 * Fork balancing, do it here and not earlier because:
 	 * - cpus_ptr can change in the fork path
