@@ -488,11 +488,6 @@ static void update_rq_clock_task(struct rq *rq, s64 delta)
 #endif
 
 	rq->clock_task += delta;
-
-#ifdef CONFIG_HAVE_SCHED_AVG_IRQ
-	if ((irq_delta + steal))
-		update_irq_load_avg(rq, irq_delta + steal);
-#endif
 }
 
 __always_inline void update_rq_clock(struct rq *rq)
