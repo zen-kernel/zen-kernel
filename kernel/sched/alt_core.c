@@ -5021,7 +5021,6 @@ static void __sched notrace __schedule(int sched_mode)
 picked:
 	clear_tsk_need_resched(prev);
 	clear_preempt_need_resched();
-	rq->last_seen_need_resched_ns = 0;
 
 	is_switch = prev != next;
 	if (likely(is_switch)) {
