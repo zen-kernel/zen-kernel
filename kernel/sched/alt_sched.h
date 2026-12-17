@@ -764,18 +764,10 @@ static inline cpumask_t *alloc_user_cpus_ptr(int node)
 	return kmalloc_node(size, GFP_KERNEL, node);
 }
 
-#ifdef CONFIG_CPU_IDLE
-static inline void idle_set_state(struct rq *rq,
-				  struct cpuidle_state *idle_state)
-{
-	rq->idle_state = idle_state;
-}
-#else
 static inline void idle_set_state(struct rq *rq,
 				  struct cpuidle_state *idle_state)
 {
 }
-#endif
 
 extern void resched_cpu(int cpu);
 
