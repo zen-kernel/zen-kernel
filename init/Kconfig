@@ -262,6 +262,10 @@ config ZEN_INTERACTIVE
 
 	    Split lock mitigation..........:   1    ->   0
 
+	  --- Timers ---------------------------------------------
+
+	    Default timer slack............:  50    ->   0    us
+
 config BROKEN
 	bool
 	help
