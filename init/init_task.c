@@ -202,7 +202,11 @@ struct task_struct init_task __aligned(L1_CACHE_BYTES) = {
 	INIT_CPU_TIMERS(init_task)
 	.pi_lock	= __RAW_SPIN_LOCK_UNLOCKED(init_task.pi_lock),
 	.blocked_lock	= __RAW_SPIN_LOCK_UNLOCKED(init_task.blocked_lock),
+#ifdef CONFIG_ZEN_INTERACTIVE
+	.timer_slack_ns = 0,
+#else
 	.timer_slack_ns = 50000, /* 50 usec default slack */
+#endif
 	.thread_pid	= &init_struct_pid,
 	.thread_node	= LIST_HEAD_INIT(init_signals.thread_head),
 #ifdef CONFIG_AUDIT
@@ -289,6 +293,12 @@ struct task_struct init_task __aligned(L1_CACHE_BYTES) = {
 #endif
 };
 EXPORT_SYMBOL(init_task);
+
+static int __init default_timer_slack_setup(char *str)
+{
+	return !kstrtou64(str, 0, &init_task.timer_slack_ns);
+}
+__setup("default_timer_slack_ns=", default_timer_slack_setup);
 
 /*
  * Initial thread structure. Alignment of this is handled by a special

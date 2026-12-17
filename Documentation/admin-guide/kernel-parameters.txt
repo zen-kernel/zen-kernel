@@ -1213,6 +1213,17 @@ Kernel parameters
 			Documentation/admin-guide/mm/hugetlbpage.rst.
 			Format: size[KMG]
 
+	default_timer_slack_ns=
+			[KNL] The timer slack of the first task, in
+			nanoseconds.  Each task gets the value from its
+			parent, so this is the default for all tasks.  The
+			kernel can end a sleep with a timeout later by this
+			time, so that timers that are close together share
+			one interrupt.  A task can set its own value with
+			prctl(PR_SET_TIMERSLACK).
+			Format: <integer>
+			Default: 50000, or 0 with CONFIG_ZEN_INTERACTIVE=y
+
 	deferred_probe_timeout=
 			[KNL] Debugging option to set a timeout in seconds for
 			deferred probe to give up waiting on dependencies to
