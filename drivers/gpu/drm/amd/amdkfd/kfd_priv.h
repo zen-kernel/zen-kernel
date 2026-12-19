@@ -1079,7 +1079,7 @@ struct kfd_process {
 
 #define KFD_PROCESS_TABLE_SIZE 8 /* bits: 256 entries */
 #define KFD_CONTEXT_ID_PRIMARY	0xFFFF
-#define KFD_CONTEXT_ID_MIN 0
+#define KFD_CONTEXT_ID_MIN 1
 
 extern DECLARE_HASHTABLE(kfd_processes_table, KFD_PROCESS_TABLE_SIZE);
 extern struct srcu_struct kfd_processes_srcu;
@@ -1655,8 +1655,7 @@ static inline bool kfd_is_first_node(struct kfd_node *node)
 /* PTL support */
 int kfd_ptl_disable_request(struct kfd_process_device *pdd,
 		struct kfd_process *p);
-int kfd_ptl_disable_release(struct kfd_process_device *pdd,
-		struct kfd_process *p);
+int kfd_ptl_disable_release(struct kfd_process_device *pdd, bool final);
 
 /* Debugfs */
 #if defined(CONFIG_DEBUG_FS)
