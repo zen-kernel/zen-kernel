@@ -8262,6 +8262,10 @@ static int vcpu_enter_guest(struct kvm_vcpu *vcpu)
 		}
 	}
 
+	r = kvm_mmu_prepare_shadow_root(vcpu);
+	if (r)
+		goto cancel_injection;
+
 	r = kvm_mmu_reload(vcpu);
 	if (unlikely(r)) {
 		goto cancel_injection;

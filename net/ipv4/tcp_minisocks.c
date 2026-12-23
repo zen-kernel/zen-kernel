@@ -501,6 +501,7 @@ void tcp_ca_openreq_child(struct sock *sk, const struct dst_entry *dst)
 	bool ca_got_dst = false;
 
 	tcp_set_ecn_low_from_dst(sk, dst);
+	icsk->icsk_ca_initialized = 0;
 
 	if (ca_key != TCP_CA_UNSPEC) {
 		const struct tcp_congestion_ops *ca;
@@ -520,6 +521,8 @@ void tcp_ca_openreq_child(struct sock *sk, const struct dst_entry *dst)
 	    (!icsk->icsk_ca_setsockopt ||
 	     !bpf_try_module_get(icsk->icsk_ca_ops, icsk->icsk_ca_ops->owner)))
 		tcp_assign_congestion_control(sk);
+	else
+		memset(icsk->icsk_ca_priv, 0, sizeof(icsk->icsk_ca_priv));
 
 	tcp_set_ca_state(sk, TCP_CA_Open);
 }
