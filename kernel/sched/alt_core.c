@@ -1756,10 +1756,12 @@ void set_cpus_allowed_force(struct task_struct *p, const struct cpumask *new_mas
 		struct rcu_head rcu;
 	};
 
-	do_set_cpus_allowed(p, &ac);
+	scoped_guard (__task_rq_lock, p) {
+		do_set_cpus_allowed(p, &ac);
 
-	if (is_migration_disabled(p) && !cpumask_test_cpu(task_cpu(p), &p->cpus_mask))
-		__migrate_force_enable(p, task_rq(p));
+		if (is_migration_disabled(p) && !cpumask_test_cpu(task_cpu(p), &p->cpus_mask))
+			__migrate_force_enable(p, task_rq(p));
+	}
 
 	/*
 	 * Because this is called with p->pi_lock held, it is not possible
