@@ -1759,7 +1759,7 @@ void __set_cpus_allowed_force(struct task_struct *p, const struct cpumask *new_m
 
 void set_cpus_allowed_force(struct task_struct *p, const struct cpumask *new_mask)
 {
-	guard(raw_spinlock_irq)(&p->pi_lock);
+	guard(task_rq_lock)(p);
 	__set_cpus_allowed_force(p, new_mask);
 }
 
@@ -1943,6 +1943,7 @@ out:
 
 static int select_fallback_rq(int cpu, struct task_struct *p)
 {
+	guard(__task_rq_lock)(p);
 	return __select_fallback_rq(cpu, p);
 }
 
