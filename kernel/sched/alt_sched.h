@@ -204,6 +204,7 @@ struct rq {
 	struct rcuwait		hotplug_wait;
 #endif
 	unsigned int		nr_pinned;
+	unsigned int		nr_force_unpinned;
 
 #ifdef CONFIG_IRQ_TIME_ACCOUNTING
 	u64 psi_irq_time;

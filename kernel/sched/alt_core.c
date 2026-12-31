@@ -1559,18 +1559,20 @@ void migrate_enable(void)
 }
 EXPORT_SYMBOL_GPL(migrate_enable);
 
+/* Only for a task that does not run: it must not race with its own unpin. */
 static void __migrate_force_enable(struct task_struct *p, struct rq *rq)
 {
-	if (likely(p->cpus_ptr != &p->cpus_mask))
-		__do_set_cpus_ptr(p, &p->cpus_mask);
+	lockdep_assert_rq_held(rq);
+
+	p->cpus_ptr = &p->cpus_mask;
 	p->migration_disabled = 0;
-	/* When p is migrate_disabled, rq->lock should be held */
-	rq->nr_pinned--;
+	/* Only the CPU of @rq writes nr_pinned, without the lock. */
+	WRITE_ONCE(rq->nr_force_unpinned, rq->nr_force_unpinned + 1);
 }
 
 static inline bool rq_has_pinned_tasks(struct rq *rq)
 {
-	return rq->nr_pinned;
+	return rq->nr_pinned != READ_ONCE(rq->nr_force_unpinned);
 }
 
 /*
@@ -1685,6 +1687,10 @@ static int migration_cpu_stop(void *data)
 
 	raw_spin_lock(&p->pi_lock);
 	rq_lock(rq, &rf);
+	/* We preempted p, so we can unpin it here. */
+	if (task_rq(p) == rq && is_migration_disabled(p) &&
+	    !cpumask_test_cpu(rq->cpu, &p->cpus_mask))
+		__migrate_force_enable(p, rq);
 	/*
 	 * If task_rq(p) != rq, it cannot be migrated here, because we're
 	 * holding rq->lock, if p->on_rq == 0 it cannot get enqueued because
@@ -2249,7 +2255,8 @@ static int affine_move_task(struct rq *rq, struct task_struct *p,
 {
 	/* Can the task run on the task's current CPU? If so, we're done */
 	if (!cpumask_test_cpu(task_cpu(p), &p->cpus_mask)) {
-		if (is_migration_disabled(p))
+		/* A running task keeps its pin for migration_cpu_stop(). */
+		if (is_migration_disabled(p) && !task_on_cpu(rq, p))
 			__migrate_force_enable(p, rq);
 
 		if (task_on_cpu(task_rq(p), p) || READ_ONCE(p->__state) == TASK_WAKING) {

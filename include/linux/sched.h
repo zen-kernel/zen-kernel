@@ -2508,6 +2508,8 @@ static inline void __migrate_enable(void)
 	struct task_struct *p = current;
 
 #ifdef CONFIG_SCHED_ALT
+	/* A forced enable must not come between a test and its update. */
+	guard(preempt)();
 	if (!p->migration_disabled)
 		return;
 #endif
@@ -2529,15 +2531,11 @@ static inline void __migrate_enable(void)
 	 * Ensure stop_task runs either before or after this, and that
 	 * __set_cpus_allowed_ptr(SCA_MIGRATE_ENABLE) doesn't schedule().
 	 */
-	guard(preempt)();
 #ifdef CONFIG_SCHED_ALT
-	/*
-	 * Assumption: current should be running on allowed cpu
-	 */
-	WARN_ON_ONCE(!cpumask_test_cpu(smp_processor_id(), &p->cpus_mask));
 	if (p->cpus_ptr != &p->cpus_mask)
 		__do_set_cpus_ptr(p, &p->cpus_mask);
 #else
+	guard(preempt)();
 	if (unlikely(p->cpus_ptr != &p->cpus_mask))
 		___migrate_enable();
 #endif
@@ -2555,6 +2553,9 @@ static inline void __migrate_disable(void)
 {
 	struct task_struct *p = current;
 
+#ifdef CONFIG_SCHED_ALT
+	guard(preempt)();
+#endif
 	if (p->migration_disabled) {
 #ifdef CONFIG_DEBUG_PREEMPT
 		/*
@@ -2566,10 +2567,11 @@ static inline void __migrate_disable(void)
 		return;
 	}
 
-	guard(preempt)();
 #ifdef CONFIG_SCHED_ALT
 	int cpu = smp_processor_id();
 	if (cpumask_test_cpu(cpu, &p->cpus_mask)) {
+#else
+	guard(preempt)();
 #endif
 	this_rq_pinned()++;
 	p->migration_disabled = 1;
